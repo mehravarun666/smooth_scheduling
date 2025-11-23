@@ -1,0 +1,360 @@
+Title: Smooth Scheduler & Calendar Engine - Plugin Specification
+
+Author: Varun
+Target: Flutter (Dart, null-safety, Flutter 3+)
+Audience: Flutter Developers building scheduling, booking or calendar UIs
+
+Goal:
+Build a SIMPLE, HIGHLY CONFIGURABLE Flutter package that provides:
+- A core scheduling engine (time slots + resources + bookings)
+- Flexible calendar views: at least Day / Week in v1, with architecture ready for Month / Resource view later
+- Easy-to-use public API with sensible defaults
+- Clean separation between "engine" (data, layout, calculations) and "UI" (what it looks like)
+- Highly customizable via builders and config (so other devs can style it as they wish)
+
+We want:
+- Easy to use for beginners (2–3 lines of code to see something working)
+- Easy to extend for advanced users (custom painters, builders, controllers)
+- Lightweight and fast – smooth scroll and 60 FPS even with many bookings
+
+
+------------------------------------------------------------
+1. SCOPE (V1)
+------------------------------------------------------------
+
+V1 Features (must-have):
+- Day / Week timeline scheduling view (one week at a time)
+- Time-based vertical axis (e.g. 06:00 to 22:00)
+- Optional list of resources (e.g. rooms, staff, machines) as horizontal slots
+- Bookings rendered as "bars" in the correct position (based on time + resource)
+- Tap on booking callback (to open details, etc.)
+- Simple scroll-sync support between:
+  - Time column
+  - Main grid
+- Configurable look:
+  - Colors, fonts, paddings
+  - Row heights and time slot height
+- Read-only bookings (no drag & drop in v1)
+
+Nice-to-have but optional in V1:
+- Overlapping booking layout (stacked or slightly shifted)
+- Current time indicator line
+- Today highlight
+
+Non-Goals (NOT in V1):
+- Full calendar app (no built-in month/day switcher UI)
+- Advanced editing (drag-to-resize, drag-and-drop booking moving)
+- Complex recurrence logic
+- Backend syncing or storage
+
+
+------------------------------------------------------------
+2. PUBLIC API DESIGN (SIMPLE & EXTENSIBLE)
+------------------------------------------------------------
+
+Main entry point widget (example):
+
+  SmoothScheduler(
+    controller: schedulerController,
+    config: SchedulerConfig(
+      viewType: SchedulerViewType.week,
+      startHour: 6,
+      endHour: 22,
+      slotDuration: Duration(minutes: 30),
+      timeLabelWidth: 60,
+      resourceLabelHeight: 48,
+    ),
+    bookingBuilder: (context, booking, rect) {
+      // Default: return a simple Container with text
+      // Plugin will provide a default builder if user does not pass any
+    },
+    timeLabelBuilder: (context, timeOfDay) {
+      // Build each time label (e.g. "09:00")
+    },
+    resourceLabelBuilder: (context, resource) {
+      // Build each resource tile (e.g. "Room A")
+    },
+    onBookingTap: (booking) {
+      // callback when a booking is tapped
+    },
+  )
+
+Dart types (high-level):
+
+  class SchedulerBooking {
+    final String id;
+    final String resourceId;
+    final DateTime start;
+    final DateTime end;
+    final Map<String, dynamic>? metadata;
+
+    const SchedulerBooking({
+      required this.id,
+      required this.resourceId,
+      required this.start,
+      required this.end,
+      this.metadata,
+    });
+  }
+
+  class SchedulerResource {
+    final String id;
+    final String label;
+    final Map<String, dynamic>? metadata;
+
+    const SchedulerResource({
+      required this.id,
+      required this.label,
+      this.metadata,
+    });
+  }
+
+  enum SchedulerViewType {
+    day,
+    week,
+    // future: month, resource
+  }
+
+  class SchedulerConfig {
+    final SchedulerViewType viewType;
+    final int startHour;
+    final int endHour;
+    final Duration slotDuration;
+    final double rowHeight;
+    final double timeLabelWidth;
+    final double resourceLabelHeight;
+    // plus future: locale, time format, etc.
+
+    const SchedulerConfig({
+      this.viewType = SchedulerViewType.week,
+      this.startHour = 8,
+      this.endHour = 20,
+      this.slotDuration = const Duration(minutes: 30),
+      this.rowHeight = 64,
+      this.timeLabelWidth = 60,
+      this.resourceLabelHeight = 48,
+    });
+  }
+
+  class SchedulerController extends ChangeNotifier {
+    List<SchedulerBooking> bookings;
+    List<SchedulerResource> resources;
+    DateTime anchorDate; // usually Monday of that week
+
+    SchedulerController({
+      required this.bookings,
+      required this.resources,
+      required this.anchorDate,
+    });
+
+    // Methods like:
+    // - setWeek(DateTime weekStart)
+    // - addBooking(...)
+    // - removeBookingById(...)
+    // - updateBookings(...)
+    // Each method should call notifyListeners()
+  }
+
+The plugin must export a single library file (lib/smooth_scheduling.dart) that exports:
+- models
+- controller
+- main widget(s)
+
+
+------------------------------------------------------------
+3. PACKAGE STRUCTURE (FOR KIRO)
+------------------------------------------------------------
+
+lib/
+  smooth_scheduling.dart        <-- export file
+
+  src/
+    models/
+      scheduler_booking.dart
+      scheduler_resource.dart
+      scheduler_config.dart
+      scheduler_view_type.dart
+
+    controller/
+      scheduler_controller.dart
+
+    layout/
+      schedule_layout_calculator.dart
+      // handles mapping bookings/resources -> Rects and positions
+      // NO widget code here, just math
+
+    widgets/
+      smooth_scheduler.dart      <-- main widget
+      time_column.dart
+      resource_header_row.dart
+      scheduler_grid.dart        <-- uses CustomPaint
+
+    painter/
+      scheduler_grid_painter.dart
+      booking_painter_utils.dart
+
+
+------------------------------------------------------------
+4. IMPLEMENTATION NOTES & PHASES
+------------------------------------------------------------
+
+PHASE 1 – Models & Controller
+- Implement SchedulerBooking, SchedulerResource, SchedulerConfig, SchedulerViewType.
+- Implement SchedulerController:
+  - Keep it simple, no business logic for now.
+  - Expose bookings, resources, anchorDate with getters.
+  - Provide simple modification methods and call notifyListeners().
+
+PHASE 2 – Layout & Scroll Structure (no bookings drawn yet)
+- Implement SmoothScheduler widget that:
+  - Uses a Column with:
+    - Top row: (blank cell) + days/resources header
+    - Body: Row with:
+      - Left: time labels column (vertical scroll)
+      - Right: main scrollable grid (vertical + horizontal)
+  - Use ScrollControllers to sync vertical scrolling between:
+      - time label column
+      - main grid
+
+- For now, show simple colored Containers instead of actual bookings.
+- Goal: verify scroll-sync and structure works.
+
+PHASE 3 – Layout Calculator (engine)
+- Implement schedule_layout_calculator.dart
+  - Given:
+    - list of bookings
+    - list of resources
+    - config (startHour, endHour, slotDuration, rowHeight, etc.)
+  - Returns the "layout model":
+    - For each booking: Rect in logical coordinates, plus resource index, etc.
+  - No Flutter-specific types except maybe Size/Rect if helpful.
+
+- This calculator should be:
+  - Pure and testable
+  - Independent of widgets
+  - Easy to extend later for Month view etc.
+
+PHASE 4 – CustomPainter for Bookings
+- Implement SchedulerGridPainter:
+  - Draw grid backgrounds (time slots, vertical dividers, etc.)
+  - Draw booking rectangles using Rect data from layout calculator.
+  - Use Canvas APIs; keep painting simple for now (rectangles with rounded corners, text optional).
+
+- Wrap CustomPaint inside a widget that:
+  - Receives:
+    - layout result
+    - bookings
+  - Exposes a builder OR style config for customizing:
+    - booking colors
+    - border radius
+    - text style
+
+PHASE 5 – Hit Testing (tap on booking)
+- In the painter layer or wrapper widget:
+  - Maintain a mapping of Rect -> booking.id (or another structure).
+  - Wrap the CustomPaint with GestureDetector.
+  - OnTapDown:
+    - Convert global -> local position (using RenderBox).
+    - Check which Rect contains that point.
+    - If found, call onBookingTap(booking).
+
+- Expose in SmoothScheduler:
+  final void Function(SchedulerBooking booking)? onBookingTap;
+
+PHASE 6 – Example App
+- In /example/ project:
+  - Create a small demo:
+    - 3–5 dummy resources (e.g. "Room A", "Room B").
+    - Random bookings for a week.
+  - Buttons for:
+    - "Previous Week"
+    - "Next Week"
+  - Log or show a SnackBar when a booking is tapped.
+
+- Example should use minimal setup:
+  final controller = SchedulerController(
+    bookings: demoBookings,
+    resources: demoResources,
+    anchorDate: mondayOfThisWeek,
+  );
+
+  SmoothScheduler(
+    controller: controller,
+    config: const SchedulerConfig(),
+    onBookingTap: (booking) {
+      // show details
+    },
+  );
+
+PHASE 7 – Docs, README and Comments
+- Add doc comments to all public classes and methods:
+  /// A single scheduled booking entry for the scheduler.
+
+- README.md must include:
+  - Package description
+  - Simple code example (copy-paste ready)
+  - Screenshot or GIF (if possible)
+  - Roadmap / future features section
+
+- CHANGELOG.md
+  - 0.0.1 – Initial release with week view scheduler.
+
+PHASE 8 – Performance & Best Practices Check
+- Use const constructors where possible.
+- Avoid rebuilding heavy widgets; use ValueListenableBuilder / AnimatedBuilder with controller when necessary.
+- Use RepaintBoundary for the grid where appropriate.
+- Keep CustomPainter's shouldRepaint logic strict:
+  - Repaint only when relevant data changes.
+
+
+------------------------------------------------------------
+5. BEST PRACTICES & IMPORTANT NOTES (FOR KIRO)
+------------------------------------------------------------
+
+GENERAL:
+- The plugin must be:
+  - Null-safe
+  - No unnecessary dependencies
+  - Platform-agnostic (works on Android, iOS, Web, Desktop wherever possible)
+- Code style:
+  - Follow Dart style guidelines.
+  - Small, focused files and classes.
+  - Avoid giant widget build methods; break into smaller widgets.
+
+CUSTOMIZATION:
+- Use builder patterns heavily:
+  - bookingBuilder, timeLabelBuilder, resourceLabelBuilder
+- But provide good defaults so the user can just drop the widget and see something useful.
+
+SEPARATION OF CONCERNS:
+- "Engine" layer (layout calculator, models, controller) must NOT import Flutter widgets.
+- Widget layer imports the engine and uses it to paint and build UI.
+- This makes it easier to test and extend.
+
+TESTING:
+- Add unit tests for:
+  - schedule_layout_calculator.dart:
+    - booking mapping to Rect positions
+    - time/slot conversions (e.g. 09:30 -> correct Y coordinate)
+- Optional: Golden tests for visual output later.
+
+VERSIONING:
+- Start at version 0.0.1.
+- Follow semantic versioning:
+  - Breaking changes => bump MAJOR (0.x.x -> 1.0.0).
+  - New features backward-compatible => MINOR.
+  - Bug fixes => PATCH.
+
+READABILITY:
+- Extensive inline comments where logic is tricky (e.g. scroll-sync, layout mapping).
+- Public API should be documented for package users, not just internal devs.
+
+FUTURE EXTENSIONS (FOR ROADMAP SECTION IN README):
+- Month view support (grid-style calendar).
+- Resource-only view.
+- Editing support (drag to move/resize bookings).
+- Current time line with animation.
+- Themes for common use-cases (e.g. medical, salon, co-working).
+- Integration helpers (e.g. with common backends).
+
+END OF SPEC
